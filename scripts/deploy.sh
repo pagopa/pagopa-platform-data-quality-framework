@@ -31,6 +31,8 @@
 #     test       - deploy/run su vcluster CDE (TEST_CONFIG)
 #     dev-github - deploy/run su vcluster CDE leggendo contract da GitHub
 #     prod       - deploy/run produzione (PROD_CONFIG)
+#     selfservice - ambiente delle verifiche congiunte self service
+#                  (SELFSERVICE_CONFIG, DB migrazione_test_selfservice, solo in VPN)
 #     (env=dev non e' deployabile: gira solo in locale dentro al Dev Container)
 #
 # PREREQUISITI (una tantum):
@@ -70,7 +72,7 @@ fi
 
 # ----- Validazione ENV -------------------------------------------------------
 case "$ENV_NAME" in
-    test|dev-github|prod)
+    test|dev-github|prod|selfservice)
         ;;
     dev)
         echo "ERRORE: ENV='dev' non e' deployabile su CDE (gira solo in locale)."
@@ -79,7 +81,7 @@ case "$ENV_NAME" in
         ;;
     *)
         echo "ERRORE: ENV='$ENV_NAME' non riconosciuta."
-        echo "Valori validi: test | dev-github | prod"
+        echo "Valori validi: test | dev-github | prod | selfservice"
         exit 1
         ;;
 esac
@@ -89,6 +91,14 @@ RESOURCE="dq-framework-${ENV_NAME}"
 JOB="dq-quality-${ENV_NAME}"
 PYENV="dq-framework-pyenv-${ENV_NAME}"
 
+# Su selfservice le tabelle (input e output) hanno il prefisso "pagopa_": lo si
+# ottiene nel nome delle tabelle di output passandolo dentro --dl-layer.
+if [[ "$ENV_NAME" == "selfservice" ]]; then
+    DL_LAYER="pagopa_silver"
+else
+    DL_LAYER="silver"
+fi
+
 # ----- Argomenti del job (entrypoint run_quality) ----------------------------
 # Vengono scritti nella definizione del job su CDE, quindi valgono per OGNI run
 # e sovrascrivono i default di AppConfig (common/config/<env>.py). Tenerli qui e
@@ -97,7 +107,7 @@ PYENV="dq-framework-pyenv-${ENV_NAME}"
 # successivo. Il DAG puo' comunque sovrascriverli per singolo run.
 JOB_ARGS=(
     --arg "--domain=gpd"
-    --arg "--dl-layer=silver"
+    --arg "--dl-layer=${DL_LAYER}"
     --arg "--contract-path=src/data/pagopa/gpd/silver/transfer.yaml"
     --arg "--repository=carlomanco-qty/qty-data-contracts"
     --arg "--ref=main"
