@@ -37,12 +37,22 @@
 #
 # PREREQUISITI (una tantum):
 #     1. `cde` CLI installato e autenticato
-#     2. Python env resource dq-framework-pyenv-<env> gia' creato su CDE
-#     3. Workload credential `github-token` (chiave `token`), `soda-creds`
-#        (chiavi `api_key`, `api_secret`) e `dqf-blob-sas` (chiave `sas_token`,
-#        SAS del container Azure per l'export verso Superset) configurate sul vcluster
-#     4. Pacchetto Python `build` installato in locale (`pip install build`)
-#     5. Migrazione DDL applicata sulla tabella results del'ambiente
+#     2. Workload credential configurate sul vcluster (lo script ne verifica
+#        l'esistenza ma non le crea, perche' contengono segreti):
+#          - `github-token` (chiave `token`): sempre;
+#          - `soda-creds` (chiavi `api_key`, `api_secret`) e `dqf-blob-sas`
+#            (chiave `sas_token`, SAS del container Azure per l'export verso
+#            Superset): tutti gli ENV tranne selfservice, dove Soda Cloud e
+#            l'export sono spenti e i due segreti non vengono mai letti.
+#     3. Pacchetto Python `build` installato in locale (`pip install build`)
+#
+#     Il Python env resource dq-framework-pyenv-<env> NON e' piu' un
+#     prerequisito: se manca lo script lo crea da requirements.txt e aspetta
+#     che la build sia pronta. Se esiste gia' non viene ricostruito: dopo un
+#     cambio di dipendenze va cancellato a mano (cde resource delete) e il
+#     deploy successivo lo ricrea.
+#
+#     4. Migrazione DDL applicata sulla tabella results dell'ambiente
 #        (script: migrations/001_add_watermark_columns.sql)
 # =============================================================================
 
@@ -99,6 +109,21 @@ else
     DL_LAYER="silver"
 fi
 
+# Workload credential montate nel job. Su selfservice basta github-token: Soda
+# Cloud e l'export su Azure sono spenti, e un job che richiama credential
+# inesistenti sul vcluster non si potrebbe creare.
+CREDENTIALS=(github-token)
+if [[ "$ENV_NAME" != "selfservice" ]]; then
+    CREDENTIALS+=(soda-creds dqf-blob-sas)
+fi
+CREDENTIAL_ARGS=()
+for cred in "${CREDENTIALS[@]}"; do
+    CREDENTIAL_ARGS+=(--workload-credential "$cred")
+done
+
+# Timeout di attesa della build del Python env (secondi).
+PYENV_BUILD_TIMEOUT="${PYENV_BUILD_TIMEOUT:-1800}"
+
 # ----- Argomenti del job (entrypoint run_quality) ----------------------------
 # Vengono scritti nella definizione del job su CDE, quindi valgono per OGNI run
 # e sovrascrivono i default di AppConfig (common/config/<env>.py). Tenerli qui e
@@ -130,6 +155,7 @@ echo "  Profile   : $CDE_CONFIG_PROFILE"
 echo "  Resource  : $RESOURCE"
 echo "  Job       : $JOB"
 echo "  Pyenv     : $PYENV"
+echo "  Credential: ${CREDENTIALS[*]}"
 echo "  Run dopo  : $RUN_AFTER_DEPLOY"
 echo "================================================================="
 
@@ -158,6 +184,68 @@ cde resource upload --name "$RESOURCE" --local-path "$WHL"
 cde resource upload --name "$RESOURCE" --local-path launcher.py
 echo "       -> wheel e launcher.py caricati su resource '$RESOURCE'"
 
+# ----- Workload credential (solo verifica) -----------------------------------
+# Contengono segreti, quindi lo script non le crea: si ferma qui con il comando
+# da eseguire, invece di fallire piu' avanti sulla creazione del job.
+for cred in "${CREDENTIALS[@]}"; do
+    if ! cde credential describe --name "$cred" >/dev/null 2>&1; then
+        echo "ERRORE: workload credential '$cred' assente sul vcluster."
+        echo "Creala prima del deploy, ad esempio:"
+        echo "    cde credential create --name $cred --type workload-credential --workload-cred-json-file <file.json>"
+        echo "dove <file.json> contiene le chiavi del segreto, es. {\"token\": \"...\"} per github-token."
+        exit 1
+    fi
+done
+echo "       -> workload credential presenti: ${CREDENTIALS[*]}"
+
+# ----- Python env (idempotente) ----------------------------------------------
+# Stato della build letto da `cde resource describe` (pythonEnv.status):
+# pending-build / building / ready / build-failed.
+pyenv_status() {
+    cde resource describe --name "$PYENV" 2>/dev/null | python3 -c '
+import json, sys
+try:
+    print(json.load(sys.stdin).get("pythonEnv", {}).get("status", "unknown"))
+except ValueError:
+    print("unknown")' || true
+}
+
+if cde resource describe --name "$PYENV" >/dev/null 2>&1; then
+    echo "       -> Python env '$PYENV' gia' presente (non viene ricostruito)"
+else
+    echo "       -> Python env '$PYENV' assente, CREATE in corso"
+    # requirements.txt e' quello del Dev Container: si escludono pyspark, che
+    # sul cluster c'e' gia' e va lasciato alla versione del runtime CDE, e i
+    # tool di sviluppo. Le versioni restano definite in un solo file.
+    PYENV_REQS="$(mktemp -d)/requirements.txt"
+    grep -vE '^[[:space:]]*(pyspark|flake8)([[:space:]=<>!~;#]|$)' requirements.txt > "$PYENV_REQS"
+    cde resource create --name "$PYENV" --type python-env --python-version python3
+    cde resource upload --name "$PYENV" --local-path "$PYENV_REQS" --resource-path requirements.txt
+fi
+
+waited=0
+while true; do
+    status="$(pyenv_status)"
+    case "$status" in
+        ready)
+            echo "       -> Python env '$PYENV' pronto"
+            break
+            ;;
+        build-failed)
+            echo "ERRORE: build del Python env '$PYENV' fallita."
+            echo "Dettagli: cde resource describe --name $PYENV"
+            exit 1
+            ;;
+    esac
+    if (( waited >= PYENV_BUILD_TIMEOUT )); then
+        echo "ERRORE: Python env '$PYENV' non pronto dopo ${PYENV_BUILD_TIMEOUT}s (stato: $status)."
+        exit 1
+    fi
+    echo "       -> Python env '$PYENV' in build (stato: $status), attendo..."
+    sleep 30
+    waited=$(( waited + 30 ))
+done
+
 # ----- Job create/update ------------------------------------------------------
 echo ""
 echo "[3/4] Create/update job '$JOB'..."
@@ -175,9 +263,7 @@ cde job "${ACTION_ARGS[@]}" \
     --py-file "$WHL_NAME" \
     --mount-1-resource "$RESOURCE" \
     --python-env-resource-name "$PYENV" \
-    --workload-credential github-token \
-    --workload-credential soda-creds \
-    --workload-credential dqf-blob-sas \
+    "${CREDENTIAL_ARGS[@]}" \
     --conf "spark.kubernetes.driverEnv.ENV=${ENV_NAME}" \
     --conf "spark.executorEnv.ENV=${ENV_NAME}" \
     "${JOB_ARGS[@]}"
