@@ -102,11 +102,15 @@ JOB="dq-quality-${ENV_NAME}"
 PYENV="dq-framework-pyenv-${ENV_NAME}"
 
 # Su selfservice le tabelle (input e output) hanno il prefisso "pagopa_": lo si
-# ottiene nel nome delle tabelle di output passandolo dentro --dl-layer.
+# ottiene nel nome delle tabelle di output passandolo dentro --dl-layer. I
+# contratti vengono dal branch test/selfservice di qty-data-contracts, dove
+# dataset e query puntano a migrazione_test_selfservice.pagopa_*.
 if [[ "$ENV_NAME" == "selfservice" ]]; then
     DL_LAYER="pagopa_silver"
+    CONTRACTS_REF="test/selfservice"
 else
     DL_LAYER="silver"
+    CONTRACTS_REF="main"
 fi
 
 # Workload credential montate nel job. Su selfservice basta github-token: Soda
@@ -135,7 +139,7 @@ JOB_ARGS=(
     --arg "--dl-layer=${DL_LAYER}"
     --arg "--contract-path=src/data/pagopa/gpd/silver/transfer.yaml"
     --arg "--repository=carlomanco-qty/qty-data-contracts"
-    --arg "--ref=main"
+    --arg "--ref=${CONTRACTS_REF}"
 )
 
 # ----- Sanity check tooling ---------------------------------------------------
@@ -199,13 +203,14 @@ done
 echo "       -> workload credential presenti: ${CREDENTIALS[*]}"
 
 # ----- Python env (idempotente) ----------------------------------------------
-# Stato della build letto da `cde resource describe` (pythonEnv.status):
-# pending-build / building / ready / build-failed.
+# Stato della build letto da `cde resource describe`: e' il campo "status" al
+# primo livello ("ready" a build finita, verificato con CLI 1.25.0); il motivo
+# sta in pythonEnvInfo.statusReason.
 pyenv_status() {
     cde resource describe --name "$PYENV" 2>/dev/null | python3 -c '
 import json, sys
 try:
-    print(json.load(sys.stdin).get("pythonEnv", {}).get("status", "unknown"))
+    print(json.load(sys.stdin).get("status", "unknown"))
 except ValueError:
     print("unknown")' || true
 }
@@ -231,8 +236,8 @@ while true; do
             echo "       -> Python env '$PYENV' pronto"
             break
             ;;
-        build-failed)
-            echo "ERRORE: build del Python env '$PYENV' fallita."
+        *fail*)
+            echo "ERRORE: build del Python env '$PYENV' fallita (stato: $status)."
             echo "Dettagli: cde resource describe --name $PYENV"
             exit 1
             ;;
