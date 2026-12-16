@@ -29,6 +29,12 @@ class AppConfig:
     #   l'ambiente e, anche con il flag acceso, viene saltato con un errore a log.
     ext_storage_account: str | None = None
     ext_storage_container: str = "dqf-data"
+    #   Nome della workload credential CDE con il SAS token dello storage account
+    #   (chiave `sas_token`). E' per ambiente perche' test e prod girano sullo stesso
+    #   vcluster ma possono puntare a storage diversi: account e credential vanno
+    #   cambiati insieme. Lo legge anche scripts/deploy.sh, per montarla nel job;
+    #   se None il job non la monta.
+    ext_storage_credential: str | None = None
 
     # Controlli incrementali
     #   Placeholder atteso nelle query SodaCL custom; quando presente in una query

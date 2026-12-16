@@ -40,10 +40,11 @@
 #     2. Workload credential configurate sul vcluster (lo script ne verifica
 #        l'esistenza ma non le crea, perche' contengono segreti):
 #          - `github-token` (chiave `token`): sempre;
-#          - `soda-creds` (chiavi `api_key`, `api_secret`) e `dqf-blob-sas`
-#            (chiave `sas_token`, SAS del container Azure per l'export verso
-#            Superset): tutti gli ENV tranne selfservice, dove Soda Cloud e
-#            l'export sono spenti e i due segreti non vengono mai letti.
+#          - `soda-creds` (chiavi `api_key`, `api_secret`): tutti gli ENV tranne
+#            selfservice, dove Soda Cloud e' spento e il segreto non viene letto;
+#          - SAS del container Azure per l'export verso Superset (chiave
+#            `sas_token`): solo se l'ENV ha AppConfig.ext_storage_credential
+#            valorizzato, che e' anche il nome della credential.
 #     3. Pacchetto Python `build` installato in locale (`pip install build`)
 #
 #     Il Python env resource dq-framework-pyenv-<env> NON e' piu' un
@@ -118,7 +119,15 @@ fi
 # inesistenti sul vcluster non si potrebbe creare.
 CREDENTIALS=(github-token)
 if [[ "$ENV_NAME" != "selfservice" ]]; then
-    CREDENTIALS+=(soda-creds dqf-blob-sas)
+    CREDENTIALS+=(soda-creds)
+fi
+# Il nome della credential dell'export Azure sta solo in AppConfig
+# (common/config/<env>.py): letto da li', job e framework usano sempre lo stesso.
+EXT_STORAGE_CREDENTIAL="$(ENV="$ENV_NAME" PYTHONPATH=src python3 -c '
+from dq_framework.common.config import load_config
+print(load_config().ext_storage_credential or "", end="")')"
+if [[ -n "$EXT_STORAGE_CREDENTIAL" ]]; then
+    CREDENTIALS+=("$EXT_STORAGE_CREDENTIAL")
 fi
 CREDENTIAL_ARGS=()
 for cred in "${CREDENTIALS[@]}"; do

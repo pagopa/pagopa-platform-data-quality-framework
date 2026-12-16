@@ -54,5 +54,6 @@ def soda_api_secret() -> str | None:
     return read_secret("soda-creds", "api_secret", "SODA_API_SECRET")
 
 
-def blob_export_sas_token() -> str | None:
-    return read_secret("dqf-blob-sas", "sas_token", "DQF_BLOB_SAS_TOKEN")
+def blob_export_sas_token(cred_name: str) -> str | None:
+    """SAS token dell'export; `cred_name` e' AppConfig.ext_storage_credential."""
+    return read_secret(cred_name, "sas_token", "DQF_BLOB_SAS_TOKEN")

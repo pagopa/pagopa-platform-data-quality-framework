@@ -99,19 +99,21 @@ def export_to_blob(
             f"le tabelle Iceberg non sono state scritte."
         )
         return
-    if not config.ext_storage_account:
+    if not config.ext_storage_account or not config.ext_storage_credential:
         logger.error(
-            f"Export verso Azure Blob attivo ma nessuno storage account configurato per env={config.env} "
-            f"(AppConfig.ext_storage_account): export saltato."
+            f"Export verso Azure Blob attivo ma storage account o credential non configurati per "
+            f"env={config.env} (AppConfig.ext_storage_account, AppConfig.ext_storage_credential): "
+            f"export saltato."
         )
         return
 
     # Il SAS token viene letto solo qui, cioe' solo con l'export attivo.
-    sas_token = secrets.blob_export_sas_token()
+    sas_token = secrets.blob_export_sas_token(config.ext_storage_credential)
     if not sas_token:
         logger.error(
-            "Export verso Azure Blob attivo ma SAS token mancante (workload credential "
-            "'dqf-blob-sas', chiave 'sas_token', o env DQF_BLOB_SAS_TOKEN): export saltato."
+            f"Export verso Azure Blob attivo ma SAS token mancante (workload credential "
+            f"'{config.ext_storage_credential}', chiave 'sas_token', o env DQF_BLOB_SAS_TOKEN): "
+            f"export saltato."
         )
         return
 
