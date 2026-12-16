@@ -143,13 +143,37 @@ PYENV_BUILD_TIMEOUT="${PYENV_BUILD_TIMEOUT:-1800}"
 # non solo nella UI di CDE e' necessario perche' `cde job update` riscrive la
 # spec del job: argomenti impostati a mano dalla UI verrebbero persi al deploy
 # successivo. Il DAG puo' comunque sovrascriverli per singolo run.
+# I canali verso l'esterno (Soda Cloud, export su Azure) sono spenti: li accende
+# chi lancia il run.
 JOB_ARGS=(
-    --arg "--domain=gpd"
+    --arg "--domain=gec"
     --arg "--dl-layer=${DL_LAYER}"
-    --arg "--contract-path=src/data/pagopa/gpd/silver/transfer.yaml"
-    --arg "--repository=carlomanco-qty/qty-data-contracts"
+    --arg "--contract-path=src/data/pagopa/gec/dc-gec-bundles.yaml"
+    --arg "--repository=pagopa/pdnd-data-contracts"
     --arg "--ref=${CONTRACTS_REF}"
+    --arg "--soda-cloud-enabled=false"
+    --arg "--ext-storage-export-results-enabled=false"
+    --arg "--ext-storage-export-failed-records-enabled=false"
+    --arg "--primary-keys=after.id"
+    --arg "--watermark-bootstrap-from=2026-01-01T00:00:00"
 )
+
+# ----- Risorse Spark del job --------------------------------------------------
+# Senza questi valori un job appena creato parte con i default di CDE (1g di
+# memoria). Come per gli argomenti, una modifica fatta dalla UI dura fino al
+# deploy successivo. Su selfservice, che e' un altro vcluster, non si toccano.
+COMPUTE_ARGS=()
+if [[ "$ENV_NAME" != "selfservice" ]]; then
+    COMPUTE_ARGS=(
+        --driver-cores 1
+        --driver-memory 2g
+        --executor-cores 2
+        --executor-memory 8g
+        --initial-executors 2
+        --min-executors 1
+        --max-executors 6
+    )
+fi
 
 # ----- Sanity check tooling ---------------------------------------------------
 command -v cde     >/dev/null 2>&1 || { echo "ERRORE: 'cde' CLI non trovata in PATH"; exit 1; }
@@ -280,6 +304,7 @@ cde job "${ACTION_ARGS[@]}" \
     "${CREDENTIAL_ARGS[@]}" \
     --conf "spark.kubernetes.driverEnv.ENV=${ENV_NAME}" \
     --conf "spark.executorEnv.ENV=${ENV_NAME}" \
+    "${COMPUTE_ARGS[@]}" \
     "${JOB_ARGS[@]}"
 
 echo "       -> job '$JOB' pronto (ENV=$ENV_NAME)"
