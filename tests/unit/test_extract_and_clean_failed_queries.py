@@ -6,9 +6,14 @@ Verifica:
     - query massiva e campi vengono salvati per l'esecuzione differita
     - i check senza failed-query-fields non compaiono in `extracted`
     - fields vuoti/non stringa vengono ignorati senza far esplodere il parsing
+    - una query che non inizia con SELECT COUNT(*) produce un errore a log, non
+      un'eccezione, e il check resta nello YAML da eseguire
 """
 from __future__ import annotations
 
+import logging
+
+import pytest
 import yaml
 
 from dq_framework.quality.contract_parser import extract_and_clean_failed_queries
@@ -64,6 +69,37 @@ def test_fields_vuoti_non_estraggono_nulla_e_non_sollevano():
 
     assert extracted == {}
     assert "failed-query-fields" not in cleaned
+
+
+def _sodacl_con_query(query: str) -> str:
+    check = {"c query": query, "failed-query-fields": "sub.a, sub.b", "name": "c"}
+    return yaml.safe_dump({"checks for silver_t": [{"c = 0": check}]})
+
+
+@pytest.mark.parametrize("query", [
+    "WITH t AS (SELECT 1 AS a, 2 AS b) SELECT a - b AS difference FROM t",
+    "SELECT COUNT(DISTINCT a) FROM silver_t",
+])
+def test_query_senza_count_iniziale_logga_errore_e_non_blocca(query, caplog):
+    with caplog.at_level(logging.ERROR):
+        cleaned, extracted = extract_and_clean_failed_queries(_sodacl_con_query(query))
+
+    assert extracted == {}
+    assert "Check 'c'" in caplog.text
+
+    # Il check deve restare eseguibile da Soda: si perde solo il dettaglio dei record
+    check = yaml.safe_load(cleaned)["checks for silver_t"][0]["c = 0"]
+    assert check == {"c query": query, "name": "c"}
+
+
+def test_query_complessa_racchiusa_in_count_viene_estratta(caplog):
+    query = "SELECT COUNT(*)\nFROM (\n  WITH t AS (SELECT 1 AS a, 2 AS b)\n  SELECT a, b FROM t WHERE a < b\n) AS sub"
+
+    with caplog.at_level(logging.ERROR):
+        _, extracted = extract_and_clean_failed_queries(_sodacl_con_query(query))
+
+    assert extracted == {"c": {"query": query, "fields": "sub.a, sub.b"}}
+    assert not caplog.records
 
 
 def test_sodacl_non_dict_ritorna_input_invariato():
