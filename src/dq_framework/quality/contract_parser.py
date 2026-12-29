@@ -20,6 +20,10 @@ from .errors import ContractError, ContractValidationError
 
 logger = logging.getLogger(__name__)
 
+# Inizio obbligatorio delle query con 'failed-query-fields': è la parte che
+# result_writer.run_manual_failed_queries sostituisce coi campi per ottenere i record.
+COUNT_QUERY_RE = re.compile(r"^\s*SELECT\s+COUNT\s*\(\s*(\*|1)\s*\)", re.IGNORECASE)
+
 
 def _normalize_sodacl(sodacl: str, dataset: str, table_name: str, xref_datasets: list[str]) -> str:
     """Allinea i nomi tabella del SodaCL alle temp view Spark.
@@ -61,6 +65,10 @@ def extract_and_clean_failed_queries(sodacl_yaml: str) -> tuple[str, dict[str, d
     differita sulle righe fallite. Va invocata DOPO la sostituzione watermark,
     così la query salvata ha già i timestamp risolti.
 
+    Se la query non inizia con 'SELECT COUNT(*)' i record non sono ricavabili: si
+    logga un errore e il run prosegue. Il check viene eseguito lo stesso, ma non
+    entra in `extracted` e resta senza dettaglio dei record falliti.
+
     Ritorna `(cleaned_yaml, extracted)` dove `extracted` è
     `{check_name: {"query": ..., "fields": ...}}`.
     """
@@ -101,6 +109,15 @@ def extract_and_clean_failed_queries(sodacl_yaml: str) -> tuple[str, dict[str, d
                     logger.warning(
                         f"'failed-query-fields' ignorato: name/query/fields mancanti o "
                         f"vuoti (check='{check_name}', query_key={query_key!r})."
+                    )
+                    continue
+
+                if not COUNT_QUERY_RE.match(str(check_body[query_key])):
+                    logger.error(
+                        f"Check '{check_name}': 'failed-query-fields' ignorato perché la query non "
+                        f"inizia con SELECT COUNT(*). Il check viene eseguito, ma senza il dettaglio "
+                        f"dei record falliti. Per averlo, riscrivere la query come "
+                        f"SELECT COUNT(*) FROM ( <query che restituisce le righe errate> ) AS sub."
                     )
                     continue
 

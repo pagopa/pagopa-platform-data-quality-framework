@@ -17,6 +17,6 @@ PROD_CONFIG = AppConfig(
     results_table_location=None,
     # Per ora prod esporta sullo storage di UAT, letto dal Superset di UAT.
     # TODO: storage account Azure di produzione quando sara' disponibile.
-    ext_storage_account="pagopauitnqadqfsa",
+    ext_storage_account="pagopauitncoresftpsa",
     ext_storage_credential="dqf-azure-blob-sas-prod",
 )

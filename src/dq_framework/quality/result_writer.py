@@ -20,6 +20,8 @@ from pyspark.sql.types import (
 
 from dq_framework.common.config import AppConfig
 
+from .contract_parser import COUNT_QUERY_RE
+
 logger = logging.getLogger(__name__)
 
 RESULTS_SCHEMA = StructType([
@@ -366,14 +368,11 @@ def run_manual_failed_queries(
         base_query = query_info["query"]
         fields = query_info["fields"]
 
-        # 'SELECT COUNT(*)' -> 'SELECT campo1, campo2' (case-insensitive, gestisce COUNT(1))
-        failed_records_query = re.sub(
-            r'(?i)^\s*SELECT\s+COUNT\s*\(\s*(\*|1)\s*\)',
-            f"SELECT {fields}",
-            base_query,
-            count=1,
-        )
-        failed_records_query += f"LIMIT {config.failed_sample_limit}"
+        # 'SELECT COUNT(*)' -> 'SELECT campo1, campo2' (case-insensitive, gestisce COUNT(1)).
+        # Lambda e non stringa: un backslash nei campi (es. regexp_extract) verrebbe letto
+        # come escape e l'eccezione fermerebbe il run.
+        failed_records_query = COUNT_QUERY_RE.sub(lambda _: f"SELECT {fields}", base_query, count=1)
+        failed_records_query += f"\nLIMIT {config.failed_sample_limit}"
 
         try:
             logger.info(f"Failed query per check {row.check_name}: {failed_records_query}")

@@ -15,10 +15,9 @@ TEST_CONFIG = AppConfig(
     # comunque no-op. Valorizzare solo se si vuole che il primo run la crei su un path S3 specifico,
     # es. "s3a://pdnd-prod-dl-1/warehouse/tablespace/external/hive/pagopa_qa.db/silver_dqf_gpd_results"
     results_table_location=None,
-    # Nuovo storage di UAT, in prova prima dello switch di prod.
-    # ATTENZIONE: quando anche prod scrivera' qui, riportare account e credential a
-    # None (o usare un altro container): i path dei blob non contengono l'ambiente,
-    # quindi test sovrascriverebbe i file di prod (stesso dominio e dataset).
-    ext_storage_account="pagopauitncoresftpsa",
-    ext_storage_credential="dqf-azure-blob-sas-test",
+    # Export disattivato: lo storage di UAT riceve i dati di prod. I path dei blob
+    # non contengono l'ambiente, quindi test sovrascriverebbe i file di prod
+    # (stesso dominio e dataset). Per riattivarlo usare un altro storage o container.
+    ext_storage_account=None,
+    ext_storage_credential=None,
 )
